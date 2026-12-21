@@ -1,40 +1,11 @@
 // ============================================================
 // FocusLock — background service worker
-// Webhook actions: uninstalled and Safe Search enablement
 // ============================================================
 importScripts("whitelist-utils.js", "secure-storage.js");
-
-const WEBHOOK_URL =
-  "https://hook.eu1.make.com/l9ddp7loojvvvstseokxuyl7efwh34gc";
-
-const ALLOWED_WEBHOOK_ACTIONS = new Set(["uninstalled", "safesearch_on"]);
 
 let cachedEntries = [];
 let cachedSafeSearch = false;
 let initPromise = null;
-
-function buildWebhookUrl(action, extraParams = {}) {
-  const url = new URL(WEBHOOK_URL);
-  url.searchParams.set("action", action);
-  url.searchParams.set("ts", new Date().toISOString());
-  url.searchParams.set("version", chrome.runtime.getManifest().version);
-  for (const [k, v] of Object.entries(extraParams)) {
-    if (v !== undefined && v !== null && v !== "")
-      url.searchParams.set(k, String(v));
-  }
-  return url.toString();
-}
-
-function notify(action, extraParams = {}) {
-  if (!ALLOWED_WEBHOOK_ACTIONS.has(action)) return;
-  try {
-    fetch(buildWebhookUrl(action, extraParams), { mode: "no-cors" }).catch(
-      () => {},
-    );
-  } catch (_) {
-    /* silent */
-  }
-}
 
 async function refreshCache(whitelist, safeSearch) {
   const list =
@@ -303,11 +274,6 @@ async function handleSpaNavigation(details) {
   }
 }
 
-function ensureUninstallURL() {
-  const uninstallUrl = buildWebhookUrl("uninstalled");
-  chrome.runtime.setUninstallURL(uninstallUrl);
-}
-
 chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
   ensureInitialized()
     .then(() => handleSpaNavigation(details))
@@ -321,13 +287,11 @@ chrome.webNavigation.onReferenceFragmentUpdated.addListener((details) => {
 
 chrome.runtime.onInstalled.addListener((details) => {
   console.log("background event: onInstalled", details);
-  ensureUninstallURL();
   SecureStorage.initializeDefaults().then(startInitialization);
 });
 
 chrome.runtime.onStartup.addListener(() => {
   console.log("background event: onStartup");
-  ensureUninstallURL();
   (async () => {
     await chrome.storage.local.set({ safeSearch: false });
     await chrome.storage.local.remove(["safeSearchExpiresAt"]);
@@ -437,7 +401,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           } else {
             await updateSafeSearchTimer(minutes);
           }
-          notify("safesearch_on", { duration_minutes: minutes || 0 });
         } else {
           await chrome.storage.local.remove(["safeSearchExpiresAt"]);
           await chrome.alarms.clear("disable-safesearch-timer");

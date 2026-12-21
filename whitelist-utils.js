@@ -209,8 +209,21 @@ const WhitelistUtils = (() => {
     return null;
   }
 
+  /** Formats a millisecond countdown as "1h 2m 3s", "2m 3s" or "3s". */
+  function formatRemaining(ms) {
+    if (ms <= 0) return "0s";
+    const total = Math.floor(ms / 1000);
+    const hours = Math.floor(total / 3600);
+    const mins = Math.floor((total % 3600) / 60);
+    const secs = total % 60;
+    if (hours > 0) return `${hours}h ${mins}m ${secs}s`;
+    if (mins > 0) return `${mins}m ${secs}s`;
+    return `${secs}s`;
+  }
+
   return {
     DEFAULT_SAFE_SEARCH_DURATION_MINUTES,
+    formatRemaining,
     buildBlockedPageQuery,
     parseBlockedPageQuery,
     parseEntry,

@@ -52,7 +52,7 @@ function runModeScenario(source) {
         },
       },
       runtime: {
-        sendMessage: (_, cb) => cb && cb({ success: true }),
+        sendMessage: async () => ({ success: true }),
       },
       tabs: {
         query: async () => [],

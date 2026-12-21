@@ -25,6 +25,7 @@ function makeElement(id) {
     classList: {
       add: () => {},
       remove: () => {},
+      toggle: () => {},
     },
     addEventListener: (eventName, handler) =>
       handlers.set(`${id}:${eventName}`, handler),
@@ -87,7 +88,10 @@ const context = {
     saveWhitelist: async () => {},
     setPasswordHash: async () => {},
   },
-  WhitelistUtils: { DEFAULT_SAFE_SEARCH_DURATION_MINUTES: 60 },
+  WhitelistUtils: {
+    DEFAULT_SAFE_SEARCH_DURATION_MINUTES: 60,
+    formatRemaining: (ms) => `${Math.floor(ms / 1000)}s`,
+  },
   setInterval: () => 1,
   clearInterval: () => {},
   alert: () => {},

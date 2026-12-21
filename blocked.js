@@ -1,71 +1,97 @@
+// ============================================================
+// FocusLock — blocked-page interstitial
+// ============================================================
+
+const RETRY_KEY = "focuslockBlockedPageRefreshRetry";
+const RETRY_WINDOW_MS = 10_000;
+
+/**
+ * Returns true when this load is a manual refresh of a blocked page that should
+ * retry the original URL once (instead of looping on the interstitial).
+ */
+function shouldRetryOriginalUrl(targetUrl) {
+  let retryPending = false;
+  try {
+    const retry = JSON.parse(sessionStorage.getItem(RETRY_KEY) || "null");
+    const age = Date.now() - (retry?.timestamp ?? 0);
+    retryPending =
+      retry?.url === targetUrl?.href && age >= 0 && age < RETRY_WINDOW_MS;
+    sessionStorage.removeItem(RETRY_KEY);
+  } catch {
+    // Session storage unavailable: keep the blocked page visible.
+  }
+
+  const navigationType = performance.getEntriesByType("navigation")[0]?.type;
+  const isHttp =
+    targetUrl?.protocol === "http:" || targetUrl?.protocol === "https:";
+  return navigationType === "reload" && !retryPending && isHttp;
+}
+
+/** Asks for the settings password; resolves true only if it verifies. */
+async function requirePassword(message) {
+  const { passwordHash, passwordSalt } = await chrome.storage.local.get([
+    "passwordHash",
+    "passwordSalt",
+  ]);
+  const pwd = prompt(message);
+  if (pwd === null) return false;
+
+  const ok = await SecureStorage.verifyPassword(pwd, passwordHash, passwordSalt);
+  if (!ok) alert("Incorrect password.");
+  return ok;
+}
+
+/** Sends an update to the background worker and resolves with its response. */
+function sendWhitelistUpdate(payload) {
+  return chrome.runtime.sendMessage({ type: "UPDATE_WHITELIST", ...payload });
+}
+
+/** Navigates the current tab, falling back to plain location change. */
+async function navigateTo(url) {
+  try {
+    await chrome.tabs.update({ url });
+  } catch {
+    window.location.href = url;
+  }
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   const { domain, url: originalUrl } = WhitelistUtils.parseBlockedPageQuery(
     window.location.search,
   );
-
-  let displayDomain = domain || "";
-  let pagePath = "";
-  let resolvedUrl = originalUrl || `https://${domain}`;
+  const resolvedUrl = originalUrl || `https://${domain}`;
 
   let targetUrl;
   try {
     targetUrl = new URL(resolvedUrl);
-  } catch (e) {
+  } catch {
     // Keep the blocked page visible when its target URL is invalid.
   }
 
-  const retryKey = "focuslockBlockedPageRefreshRetry";
-  let retryPending = false;
-  try {
-    const retry = JSON.parse(sessionStorage.getItem(retryKey) || "null");
-    retryPending =
-      retry?.url === targetUrl?.href &&
-      Date.now() - retry.timestamp >= 0 &&
-      Date.now() - retry.timestamp < 10000;
-    sessionStorage.removeItem(retryKey);
-  } catch (e) {
-    // Keep the blocked page available if session storage cannot be accessed.
-  }
-
-  let navigationType;
-  try {
-    navigationType = performance.getEntriesByType("navigation")[0]?.type;
-  } catch (e) {
-    // Older browsers may not expose navigation timing entries.
-  }
-  if (
-    navigationType === "reload" &&
-    !retryPending &&
-    targetUrl &&
-    (targetUrl.protocol === "http:" || targetUrl.protocol === "https:")
-  ) {
+  if (shouldRetryOriginalUrl(targetUrl)) {
     try {
       sessionStorage.setItem(
-        retryKey,
+        RETRY_KEY,
         JSON.stringify({ url: targetUrl.href, timestamp: Date.now() }),
       );
       window.location.replace(targetUrl.href);
       return;
-    } catch (e) {
-      // Keep the blocked page visible if retry state cannot be saved.
-      try {
-        sessionStorage.removeItem(retryKey);
-      } catch (storageError) {
-        // Ignore unavailable session storage.
-      }
+    } catch {
+      sessionStorage.removeItem(RETRY_KEY);
     }
   }
 
+  let displayDomain = domain || "";
+  let pagePath = "";
   try {
     const u = new URL(resolvedUrl);
     displayDomain = u.hostname.replace(/^www\./, "");
     pagePath = u.pathname + u.search + u.hash;
-  } catch (e) {
-    // fallback
+  } catch {
+    // Fall back to the raw domain.
   }
 
   const isDomainOnly = !pagePath || pagePath === "/";
-
   document.getElementById("domain-name").textContent = isDomainOnly
     ? displayDomain
     : `${displayDomain}${pagePath}`;
@@ -75,105 +101,57 @@ document.addEventListener("DOMContentLoaded", async () => {
   const allowPageBtn = document.getElementById("allow-page-btn");
   const safeSearchBtn = document.getElementById("safesearch-btn");
 
+  messageEl.textContent = isDomainOnly
+    ? "This site isn’t allowed."
+    : "This page isn’t allowed.";
+  allowDomainBtn.textContent = "Allow site";
   if (isDomainOnly) {
-    messageEl.textContent = "This site isn’t allowed.";
-    allowDomainBtn.textContent = "Allow site";
     allowPageBtn.style.display = "none";
   } else {
-    messageEl.textContent = "This page isn’t allowed.";
-    allowDomainBtn.textContent = "Allow site";
     allowPageBtn.textContent = "Allow page";
     allowPageBtn.style.display = "block";
   }
 
-  async function handleWhitelistAddition(entryToAdd) {
-    const { passwordHash, passwordSalt } = await chrome.storage.local.get([
-      "passwordHash",
-      "passwordSalt",
-    ]);
-    const pwd = prompt(
-      `Enter password to add ${entryToAdd} to your whitelist:`,
-    );
-    if (pwd === null) return;
-
-    const ok = await SecureStorage.verifyPassword(
-      pwd,
-      passwordHash,
-      passwordSalt,
-    );
-    if (!ok) {
-      alert("Incorrect password.");
+  async function addToWhitelist(entry) {
+    if (!(await requirePassword(`Enter password to add ${entry} to your whitelist:`))) {
       return;
     }
 
-    const currentWhitelist = await SecureStorage.getWhitelist();
-    if (!currentWhitelist.includes(entryToAdd)) {
-      currentWhitelist.push(entryToAdd);
-      await SecureStorage.saveWhitelist(currentWhitelist);
-
-      chrome.runtime.sendMessage(
-        {
-          type: "UPDATE_WHITELIST",
-          whitelist: currentWhitelist,
-          safeSearch: false,
-        },
-        (response) => {
-          if (chrome.runtime.lastError) {
-            alert(
-              "Could not update whitelist: " + chrome.runtime.lastError.message,
-            );
-            return;
-          }
-          if (response && response.success) {
-            // Update the tab via the Chrome tabs API so the navigation occurs after rules were applied.
-            try {
-              chrome.tabs.update({ url: originalUrl }, () => {
-                if (chrome.runtime.lastError) {
-                  // fallback to normal navigation if tabs.update isn't available
-                  window.location.href = originalUrl;
-                }
-              });
-            } catch (e) {
-              window.location.href = originalUrl;
-            }
-          } else {
-            alert(
-              "Failed to update whitelist: " +
-                (response && response.error ? response.error : "unknown error"),
-            );
-          }
-        },
-      );
-    } else {
+    const whitelist = await SecureStorage.getWhitelist();
+    if (whitelist.includes(entry)) {
       window.location.href = originalUrl;
+      return;
+    }
+
+    whitelist.push(entry);
+    await SecureStorage.saveWhitelist(whitelist);
+
+    try {
+      const response = await sendWhitelistUpdate({
+        whitelist,
+        safeSearch: false,
+      });
+      if (!response?.success) {
+        alert(`Failed to update whitelist: ${response?.error ?? "unknown error"}`);
+        return;
+      }
+      await navigateTo(originalUrl);
+    } catch (error) {
+      alert(`Could not update whitelist: ${error.message}`);
     }
   }
 
-  allowDomainBtn.addEventListener("click", () => {
-    handleWhitelistAddition(displayDomain);
-  });
-
-  allowPageBtn.addEventListener("click", () => {
-    handleWhitelistAddition(`${displayDomain}${pagePath}`);
-  });
+  allowDomainBtn.addEventListener("click", () => addToWhitelist(displayDomain));
+  allowPageBtn.addEventListener("click", () =>
+    addToWhitelist(`${displayDomain}${pagePath}`),
+  );
 
   safeSearchBtn.addEventListener("click", async () => {
-    const { passwordHash, passwordSalt } = await chrome.storage.local.get([
-      "passwordHash",
-      "passwordSalt",
-    ]);
-    const pwd = prompt(
-      "Enter password to temporarily open the web in safe mode:",
-    );
-    if (pwd === null) return;
-
-    const ok = await SecureStorage.verifyPassword(
-      pwd,
-      passwordHash,
-      passwordSalt,
-    );
-    if (!ok) {
-      alert("Incorrect password.");
+    if (
+      !(await requirePassword(
+        "Enter password to temporarily open the web in safe mode:",
+      ))
+    ) {
       return;
     }
 
@@ -186,7 +164,6 @@ document.addEventListener("DOMContentLoaded", async () => {
         : WhitelistUtils.DEFAULT_SAFE_SEARCH_DURATION_MINUTES;
     const expiresAt = Date.now() + minutes * 60 * 1000;
     const durationText = `${minutes} min${minutes === 1 ? "" : "s"}`;
-    const targetUrl = originalUrl || resolvedUrl;
 
     await chrome.storage.local.set({
       safeSearch: true,
@@ -195,28 +172,17 @@ document.addEventListener("DOMContentLoaded", async () => {
       safeSearchDurationText: durationText,
     });
 
-    chrome.runtime.sendMessage(
-      {
-        type: "UPDATE_WHITELIST",
+    try {
+      const response = await sendWhitelistUpdate({
         whitelist: await SecureStorage.getWhitelist(),
         safeSearch: true,
         safeSearchMinutes: minutes,
         safeSearchExpiresAt: expiresAt,
-      },
-      (response) => {
-        if (chrome.runtime.lastError || !response || !response.success) {
-          alert("Unable to enable Safe Search mode. Please try again.");
-          return;
-        }
-
-        try {
-          chrome.tabs.update({ url: targetUrl }, () => {
-            if (chrome.runtime.lastError) window.location.href = targetUrl;
-          });
-        } catch (e) {
-          window.location.href = targetUrl;
-        }
-      },
-    );
+      });
+      if (!response?.success) throw new Error(response?.error ?? "unknown");
+      await navigateTo(originalUrl || resolvedUrl);
+    } catch {
+      alert("Unable to enable Safe Search mode. Please try again.");
+    }
   });
 });

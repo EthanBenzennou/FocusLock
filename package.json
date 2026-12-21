@@ -1,0 +1,13 @@
+{
+  "name": "focuslock",
+  "version": "1.4.0",
+  "private": true,
+  "description": "FocusLock Chrome extension (Manifest V3) — whitelist firewall with Safe Search mode.",
+  "scripts": {
+    "test": "node tests/url-param-parser.test.js && node tests/safe-search-inject.test.js && node tests/safe-search-media.test.js && node tests/safe-search-duration-mode.test.js && node tests/blocked-search-mode-activation.test.js && node tests/options-search-duration.test.js && node tests/blocked-page-refresh.test.js",
+    "check": "node --check background.js && node --check blocked.js && node --check options.js && node --check safe-search-duration.js && node --check safe-search-inject.js && node --check secure-storage.js && node --check whitelist-utils.js && node --check navigation-guard.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -39,6 +39,12 @@ async function runActivationScenario(defaultDuration) {
     URL,
     URLSearchParams,
     Date,
+    performance: { getEntriesByType: () => [{ type: "navigate" }] },
+    sessionStorage: {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+    },
     window: {
       location: {
         search: "?domain=example.com&url=https%3A%2F%2Fexample.com%2Fpage",
@@ -60,15 +66,14 @@ async function runActivationScenario(defaultDuration) {
         },
       },
       runtime: {
-        sendMessage: (message, callback) => {
+        sendMessage: async (message) => {
           updateMessage = message;
-          callback({ success: true });
+          return { success: true };
         },
       },
       tabs: {
-        update: (tab, callback) => {
+        update: async (tab) => {
           updatedUrl = tab.url;
-          callback();
         },
       },
     },

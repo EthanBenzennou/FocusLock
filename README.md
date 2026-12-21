@@ -136,17 +136,13 @@ The repository includes regression tests for:
 - blocked-page activation with the configured default duration
 - mode-specific duration-page wording and session handling
 
-Run the full test suite from the project root:
+Run the full test suite from the project root (Node 18+, no dependencies):
 
 ```bash
-node tests/url-param-parser.test.js && \
-node tests/safe-search-inject.test.js && \
-node tests/safe-search-media.test.js && \
-node tests/safe-search-duration-mode.test.js && \
-node tests/blocked-search-mode-activation.test.js && \
-node tests/options-search-duration.test.js && \
-node tests/blocked-page-refresh.test.js
+npm test
 ```
+
+Syntax-check every script with `npm run check`.
 
 ---
 
@@ -171,7 +167,7 @@ The redirect rule is removed. A global content script applies `hide-media.css` p
 | File | Purpose |
 |------|---------|
 | `manifest.json` | Extension manifest and permissions |
-| `background.js` | Service worker: blocking rules, alarms, webhooks |
+| `background.js` | Service worker: blocking rules, alarms, message routing |
 | `options.html` / `options.js` | Password-gated settings UI |
 | `blocked.html` / `blocked.js` | Blocked-site interstitial with unlock modals |
 | `secure-storage.js` | Password hashing and whitelist encryption |
@@ -197,16 +193,10 @@ The redirect rule is removed. A global content script applies `hide-media.css` p
 
 - Change the default `admin` password after install.
 - `chrome.storage.local` is encrypted/hashed, but a determined attacker with full extension access could still extract data. This is a practical improvement over plaintext, not bank-grade security.
-- The Make.com webhook URL is visible in the extension source. Use it for notifications only, not secrets.
 
 ---
 
 ## Configuration
-
-### Webhook URL
-Replace `WEBHOOK_URL` in:
-- `background.js`
-- `options.js`
 
 ### Default whitelist
 On first install, defaults are set in `secure-storage.js` (`google.com`). The background worker falls back to `google.com` and `github.com` if the whitelist is empty.
